@@ -15,6 +15,8 @@ concurrency:
 jobs:
   changes:
     name: Check package inputs
+    # A newer push can cancel an earlier one, so main always checks both packages.
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     outputs:
       dart: ${{ steps.paths.outputs.dart }}
@@ -27,9 +29,9 @@ jobs:
 
       - id: paths
         env:
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          BASE: ${{ github.event.pull_request.base.sha }}
         run: |
-          # Compare the PR merge commit with its base, or main with its previous tip.
+          # Compare the PR merge commit with its base to cover the whole PR.
           # Skip a job only when Git confirms its inputs are unchanged.
           check_package() {
             local job=$1
@@ -46,7 +48,7 @@ jobs:
   dart:
     name: Dart package and example
     needs: changes
-    if: needs.changes.outputs.dart == 'true'
+    if: ${{ !cancelled() && (github.event_name == 'push' || needs.changes.outputs.dart == 'true') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -85,7 +87,7 @@ jobs:
   ts:
     name: TypeScript package
     needs: changes
-    if: needs.changes.outputs.ts == 'true'
+    if: ${{ !cancelled() && (github.event_name == 'push' || needs.changes.outputs.ts == 'true') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
