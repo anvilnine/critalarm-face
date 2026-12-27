@@ -13,8 +13,40 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    name: Check package inputs
+    runs-on: ubuntu-latest
+    outputs:
+      dart: ${{ steps.paths.outputs.dart }}
+      ts: ${{ steps.paths.outputs.ts }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - id: paths
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          # Compare the PR merge commit with its base, or main with its previous tip.
+          # Skip a job only when Git confirms its inputs are unchanged.
+          check_package() {
+            local job=$1
+            shift
+            if git diff --quiet "$BASE" "$GITHUB_SHA" -- .github/workflows/ci.yml .gitattributes spec/ "$@"; then
+              echo "$job=false"
+            else
+              echo "$job=true"
+            fi
+          }
+          check_package dart dart/ .fvmrc >> "$GITHUB_OUTPUT"
+          check_package ts ts/ gallery/ >> "$GITHUB_OUTPUT"
+
   dart:
     name: Dart package and example
+    needs: changes
+    if: needs.changes.outputs.dart == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -52,6 +84,8 @@ jobs:
 
   ts:
     name: TypeScript package
+    needs: changes
+    if: needs.changes.outputs.ts == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
