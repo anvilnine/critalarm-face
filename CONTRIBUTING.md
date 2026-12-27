@@ -34,7 +34,9 @@ npm test
 npm run build
 ```
 
-CI runs the same commands on every pull request.
+On pull requests, CI checks Dart for changes to `dart/` or `.fvmrc` and TypeScript for changes
+to `ts/` or `gallery/`. Changes to `spec/`, `.gitattributes` or `.github/workflows/ci.yml` run
+both sets of checks. Every push to `main` runs both.
 
 ## How the pieces fit
 
