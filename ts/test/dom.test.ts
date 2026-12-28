@@ -116,7 +116,7 @@ beforeEach(() => {
   media = new FakeMedia();
   clock = 1000;
   vi.stubGlobal("document", { createElement: fakeElement });
-  vi.stubGlobal("matchMedia", () => media);
+  vi.stubGlobal("matchMedia", (query: string) => query.includes("resolution") ? new FakeMedia() : media);
   vi.stubGlobal("requestAnimationFrame", (f: (now: number) => void) => {
     frames.set(nextFrame, f);
     return nextFrame++;
@@ -178,7 +178,7 @@ describe("mountFace", () => {
     face.destroy();
   });
 
-  it("mounts a labelled canvas inside the host and starts animating", () => {
+  it("mounts a labelled canvas without scheduling more frames for a still expression", () => {
     const el = host();
     const face = mountFace(el, { state: "calm", size: 100 });
     const [wrap] = fake(el).children;
@@ -190,9 +190,60 @@ describe("mountFace", () => {
     expect(canvas?.width).toBe(130);
     expect(canvas?.height).toBe(130);
     expect(calls.length).toBeGreaterThan(0);
-    expect(frames.size).toBe(1);
+    expect(frames.size).toBe(0);
     expect(face.state).toBe("calm");
     face.destroy();
+  });
+
+  it("starts live motion on an instant switch and stops it on a still expression", () => {
+    const face = mountFace(host(), { morphMs: 0 });
+    face.setState("watching");
+    expect(frames.size).toBe(1);
+    face.setState("happy");
+    expect(frames.size).toBe(0);
+    face.destroy();
+  });
+
+  it("finishes a blend on the exact resting face and stops drawing", () => {
+    const face = mountFace(host(), { state: "alarmed", morphMs: 100 });
+    face.setState("calm");
+    expect(frames.size).toBe(1);
+    clock += 100;
+    calls = [];
+    runFrames();
+    const settled = drawn();
+    expect(frames.size).toBe(0);
+    face.destroy();
+    calls = [];
+    const still = mountFace(host());
+    expect(drawn()).toEqual(settled);
+    still.destroy();
+  });
+
+  it("redraws a still face when display density changes or the canvas recovers", () => {
+    const first = new FakeMedia();
+    const second = new FakeMedia();
+    vi.stubGlobal("matchMedia", (query: string) => {
+      if (query === "(resolution: 1dppx)") return first;
+      if (query === "(resolution: 2dppx)") return second;
+      return media;
+    });
+    vi.stubGlobal("devicePixelRatio", 1);
+    const el = host();
+    const face = mountFace(el, { size: 100 });
+    const canvas = fake(el).children[0]!.children[0]!;
+    vi.stubGlobal("devicePixelRatio", 2);
+    first.set(false);
+    expect(canvas.width).toBe(260);
+    expect(first.listeners.size).toBe(0);
+    expect(second.listeners.size).toBe(1);
+    calls = [];
+    for (const restore of canvas.listeners.get("contextrestored") ?? []) restore();
+    expect(calls.length).toBeGreaterThan(0);
+    expect(frames.size).toBe(0);
+    face.destroy();
+    expect(second.listeners.size).toBe(0);
+    expect(listenerCount(canvas)).toBe(0);
   });
 
   it("draws once and asks for no frames when live is false", () => {
