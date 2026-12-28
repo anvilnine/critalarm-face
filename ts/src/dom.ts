@@ -67,7 +67,7 @@ function makeStage(element: HTMLElement, size: number, room: number, label: stri
     ctx.setTransform(k, 0, 0, k, room * ratio, room * ratio);
     drawToCanvas(ctx, ops);
   };
-  return { wrap, draw, remove: () => wrap.remove() };
+  return { wrap, canvas, draw, remove: () => wrap.remove() };
 }
 
 /**
@@ -100,14 +100,14 @@ function animate(frame: (nowMs: number) => void): { start(): void; stop(): void 
 // ---------------------------------------------------------------------------
 
 /** The loops that live motion plays. */
-const MOTION_KEYS = [
-  "alarmedShake",
-  "shockedShake",
-  "watchingLook",
-  "dizzySpin",
-  "laughingBounce",
-  "confusedSway",
-] as const;
+const MOTION_KEYS = {
+  alarmed: "alarmedShake",
+  shocked: "shockedShake",
+  watching: "watchingLook",
+  dizzy: "dizzySpin",
+  laughing: "laughingBounce",
+  confused: "confusedSway",
+} as const satisfies Partial<Record<FaceState, keyof typeof spec.motion.durationsMs>>;
 
 /**
  * The first point, in milliseconds, of `state`'s live motion where the face
@@ -117,7 +117,7 @@ const MOTION_KEYS = [
 function restingPhaseMs(state: FaceState, tilt: number, tiltOverride?: number): number {
   const d = spec.motion.durationsMs;
   // A back and forth loop repeats every two periods.
-  const endMs = 2 * Math.max(...MOTION_KEYS.map((k) => d[k]));
+  const endMs = 2 * Math.max(...Object.values(MOTION_KEYS).map((k) => d[k]));
   let best = 0;
   let bestOff = Infinity;
   for (let ms = 0; ms < endMs; ms++) {
@@ -202,6 +202,7 @@ export function mountFace(element: HTMLElement, options: MountFaceOptions = {}):
     tilt: options.tilt ?? defaultTilt(s),
   });
   const reduced = () => query?.matches === true;
+  const moves = () => live && Object.hasOwn(MOTION_KEYS, state);
 
   let current: Look = lookOf(state);
 
@@ -211,7 +212,7 @@ export function mountFace(element: HTMLElement, options: MountFaceOptions = {}):
       const p = morphMs > 0 ? clamp((now - morphStart) / morphMs, 0, 1) : 1;
       const t = easeInOut(p);
       const to = lookOf(state);
-      current = {
+      current = p >= 1 ? to : {
         shape: lerpFace(from.shape, to.shape, t),
         stroke: lerpColor(from.stroke, to.stroke, t),
         tilt: lerpNumber(from.tilt, to.tilt, t),
@@ -226,8 +227,8 @@ export function mountFace(element: HTMLElement, options: MountFaceOptions = {}):
       });
       if (p >= 1) {
         from = null;
-        stateStart = now - restingPhaseMs(state, to.tilt, options.tilt);
-        if (!live) loop.stop();
+        if (moves()) stateStart = now - restingPhaseMs(state, to.tilt, options.tilt);
+        else loop.stop();
       }
     } else {
       from = null;
@@ -247,11 +248,21 @@ export function mountFace(element: HTMLElement, options: MountFaceOptions = {}):
   const sync = () => {
     if (destroyed) return;
     render(performance.now());
-    if (live && !reduced()) loop.start();
+    if (!reduced() && (from !== null || moves())) loop.start();
     else loop.stop();
   };
+  // A still canvas has no next frame to pick up zoom or a different display.
+  let resolution: MediaQueryList | undefined;
+  const syncResolution = () => {
+    if (destroyed) return;
+    resolution?.removeEventListener("change", syncResolution);
+    resolution = globalThis.matchMedia?.(`(resolution: ${globalThis.devicePixelRatio || 1}dppx)`);
+    resolution?.addEventListener("change", syncResolution);
+    sync();
+  };
   query?.addEventListener("change", sync);
-  sync();
+  stage.canvas.addEventListener("contextrestored", sync);
+  syncResolution();
 
   return {
     get state() {
@@ -263,17 +274,15 @@ export function mountFace(element: HTMLElement, options: MountFaceOptions = {}):
       from = current;
       morphStart = performance.now();
       state = next;
-      if (reduced()) from = null;
-      render(performance.now());
-      // A blend that finished in that one render (morphMs 0) has already
-      // stopped the loop if the face is still. Do not start it again.
-      if (from !== null && !reduced()) loop.start();
+      sync();
     },
     destroy() {
       if (destroyed) return;
       destroyed = true;
       loop.stop();
       query?.removeEventListener("change", sync);
+      resolution?.removeEventListener("change", syncResolution);
+      stage.canvas.removeEventListener("contextrestored", sync);
       stage.remove();
     },
   };
