@@ -330,13 +330,20 @@ export function mountIdleFace(
     ...(options.now === undefined ? {} : { now: options.now }),
   });
   const tracker = new IdleFaceTracker();
-  controller.onChange((event) => tracker.update(event, performance.now()));
 
   const render = (now: number) => {
     const shape = tracker.phase === "resting" ? "calm" : tracker.shapeAt(now);
     stage.draw(faceOps(shape, { palette, size }), 200);
   };
-  const loop = animate(render);
+  // Draw the final pose once. The controller's timer or a tap starts the next blend.
+  const loop = animate((now) => {
+    render(now);
+    if (tracker.phase !== "entering" && tracker.phase !== "leaving") loop.stop();
+  });
+  controller.onChange((event) => {
+    tracker.update(event, performance.now());
+    if (!query?.matches) loop.start();
+  });
   let destroyed = false;
 
   const sync = () => {
@@ -346,16 +353,25 @@ export function mountIdleFace(
       loop.stop();
     } else {
       void controller.start();
-      loop.start();
     }
     render(performance.now());
+  };
+  // A resting or sleeping face has no next frame to pick up a display change.
+  let resolution: MediaQueryList | undefined;
+  const syncResolution = () => {
+    if (destroyed) return;
+    resolution?.removeEventListener("change", syncResolution);
+    resolution = globalThis.matchMedia?.(`(resolution: ${globalThis.devicePixelRatio || 1}dppx)`);
+    resolution?.addEventListener("change", syncResolution);
+    sync();
   };
   const wake = () => {
     if (!destroyed && controller.isDozing) void controller.wake();
   };
   stage.wrap.addEventListener("click", wake);
   query?.addEventListener("change", sync);
-  sync();
+  stage.canvas.addEventListener("contextrestored", sync);
+  syncResolution();
 
   return {
     wake,
@@ -365,6 +381,8 @@ export function mountIdleFace(
       loop.stop();
       controller.dispose();
       query?.removeEventListener("change", sync);
+      resolution?.removeEventListener("change", syncResolution);
+      stage.canvas.removeEventListener("contextrestored", sync);
       stage.wrap.removeEventListener("click", wake);
       stage.remove();
     },

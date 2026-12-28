@@ -412,7 +412,7 @@ describe("mountIdleFace", () => {
     vi.useRealTimers();
   });
 
-  it("mounts a labelled canvas, listens for clicks and starts animating", () => {
+  it("mounts a labelled canvas and waits for the first beat without drawing again", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const el = host();
     const face = mountIdleFace(el, { seed: 1, size: 100 });
@@ -421,33 +421,77 @@ describe("mountIdleFace", () => {
     expect(wrap?.children[0]?.width).toBe(130);
     expect(wrap && listenerCount(wrap)).toBe(1);
     expect(calls.length).toBeGreaterThan(0);
+    expect(frames.size).toBe(0);
+    expect(vi.getTimerCount()).toBe(1);
+    face.destroy();
+  });
+
+  it("draws through a blend, holds the final pose and resumes on the next blend", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const face = mountIdleFace(host(), { seed: 1 });
+    const calm = drawn();
+    await vi.advanceTimersToNextTimerAsync();
+    clock += 10;
+    runFrames();
+    expect(frames.size).toBe(1);
+    await vi.advanceTimersToNextTimerAsync();
+    calls = [];
+    runFrames();
+    expect(calls.length).toBeGreaterThan(0);
+    expect(drawn()).not.toEqual(calm);
+    expect(frames.size).toBe(0);
+    await vi.advanceTimersToNextTimerAsync();
     expect(frames.size).toBe(1);
     face.destroy();
   });
 
-  it("plays a beat on its own as the controller's timers run", async () => {
+  it("sleeps without frames, redraws on display changes and wakes on tap", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    const face = mountIdleFace(host(), { seed: 1 });
-    const seen = new Set<string>([drawn()]);
-    for (let i = 0; i < 40; i++) {
-      await vi.advanceTimersByTimeAsync(500);
-      clock += 500;
-      calls = [];
-      runFrames();
-      seen.add(drawn());
-    }
-    expect(seen.size).toBeGreaterThan(1);
+    const resolution = new FakeMedia();
+    vi.stubGlobal("matchMedia", (query: string) => query.includes("resolution") ? resolution : media);
+    vi.stubGlobal("devicePixelRatio", 1);
+    const el = host();
+    const face = mountIdleFace(el, { seed: 1, size: 100 });
+    const wrap = fake(el).children[0]!;
+    const canvas = wrap.children[0]!;
+    const calm = drawn();
+    await vi.runAllTimersAsync();
+    calls = [];
+    runFrames();
+    expect(calls.length).toBeGreaterThan(0);
+    expect(drawn()).not.toEqual(calm);
+    expect(frames.size).toBe(0);
+    expect(vi.getTimerCount()).toBe(0);
+    vi.stubGlobal("devicePixelRatio", 2);
+    calls = [];
+    resolution.set(false);
+    expect(canvas.width).toBe(260);
+    const asleep = drawn();
+    calls = [];
+    for (const restore of canvas.listeners.get("contextrestored") ?? []) restore();
+    expect(drawn()).toEqual(asleep);
+    expect(frames.size).toBe(0);
+    for (const click of wrap.listeners.get("click") ?? []) click();
+    expect(frames.size).toBe(1);
+    expect(vi.getTimerCount()).toBe(1);
     face.destroy();
+    expect(resolution.listeners.size).toBe(0);
+    expect(listenerCount(canvas)).toBe(0);
   });
 
-  it("stays calm with reduced motion and starts again when it is switched off", () => {
+  it("stays calm with reduced motion and starts again when it is switched off", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     media.matches = true;
     const face = mountIdleFace(host(), { seed: 1 });
     expect(frames.size).toBe(0);
     expect(vi.getTimerCount()).toBe(0);
     media.set(false);
+    expect(frames.size).toBe(0);
+    await vi.advanceTimersToNextTimerAsync();
     expect(frames.size).toBe(1);
+    media.set(true);
+    expect(frames.size).toBe(0);
+    expect(vi.getTimerCount()).toBe(0);
     face.destroy();
   });
 
@@ -455,7 +499,7 @@ describe("mountIdleFace", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const el = host();
     const face = mountIdleFace(el, { seed: 1 });
-    await vi.advanceTimersByTimeAsync(1);
+    await vi.advanceTimersToNextTimerAsync();
     const wrap = fake(el).children[0] as FakeElement;
     expect(listenerCount(wrap)).toBe(1);
     expect(media.listeners.size).toBe(1);
